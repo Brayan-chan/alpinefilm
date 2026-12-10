@@ -1,3 +1,4 @@
+import type { ContentKind } from "../types/api";
 import { useEffect, useRef, useState } from "react";
 import { canControlTV, tvErrorMessage } from "../casting/transport";
 import { api, mediaUrl } from "../api/client";
@@ -26,12 +27,14 @@ export function CastPicker({
   close,
   visible,
   movieId,
+  contentKind = "movie",
   title,
   onCastingChange,
 }: {
   close: () => void;
   visible: boolean;
   movieId: string;
+  contentKind?: ContentKind;
   title: string;
   onCastingChange: (value: boolean) => void;
 }) {
@@ -62,7 +65,7 @@ export function CastPicker({
       pending.current = true;
       void (async () => {
         if (Date.now() > expires.current - 60000) {
-          const source = await api.playback(movieId);
+          const source = await api.playback(movieId, contentKind);
           if (!active) return;
           await renewCast(
             mediaUrl(source.streamUrl),
@@ -75,7 +78,7 @@ export function CastPicker({
         if (!status?.active) {
           setSession(false);
           onCastingChange(false);
-          setError("El envío terminó. Puedes volver a enviar la película.");
+          setError("El envío terminó. Puedes volver a enviar el video.");
           return;
         }
         if (status?.error) setError(status.error);
@@ -100,7 +103,7 @@ export function CastPicker({
       active = false;
       clearInterval(timer);
     };
-  }, [session, selected, movieId, onCastingChange]);
+  }, [session, selected, movieId, contentKind, onCastingChange]);
   const run = async (task: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true;
@@ -130,7 +133,7 @@ export function CastPicker({
     void run(async () => {
       if (!selected) return;
       setDelivery("Preparando el envío…");
-      const source = await api.playback(movieId);
+      const source = await api.playback(movieId, contentKind);
       if (!mounted.current) return;
       expires.current = Date.parse(source.expiresAt);
       await sendToTV(
@@ -264,7 +267,7 @@ export function CastPicker({
                 <Text style={s.text}>
                   {session
                     ? delivery
-                    : `Enviar «${title}» a ${selected.name}. La película comenzará desde el inicio.`}
+                    : `Enviar «${title}» a ${selected.name}. El video comenzará desde el inicio.`}
                 </Text>
                 <Pressable
                   accessibilityRole="button"
@@ -311,7 +314,7 @@ export function CastPicker({
             <Text style={s.note}>
               Mantén esta pantalla de reproducción abierta y el teléfono
               conectado al Wi-Fi y a Tailscale. Puedes cerrar este panel; salir
-              de la película termina el envío.
+              de el video termina el envío.
             </Text>
           </ScrollView>
         </View>
