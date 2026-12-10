@@ -18,7 +18,7 @@ import {
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { api, messageOf } from "../api/client";
-import type { Movie, Progress, Session } from "../types/api";
+import type { Movie, Progress, Session, Series } from "../types/api";
 import { colors } from "../theme/colors";
 import { styles } from "../theme/styles";
 import { Poster } from "./Poster";
@@ -26,6 +26,7 @@ import { Button, ErrorText } from "./ui";
 export type CatalogTab = "home" | "search" | "saved";
 export function Catalog({
   session,
+  openSeries,
   open,
   play,
   profile,
@@ -34,6 +35,7 @@ export function Catalog({
   setTab,
 }: {
   session: Session;
+  openSeries: (series: Series) => void;
   open: (m: Movie) => void;
   play: (m: Movie) => void;
   profile: () => void;
@@ -50,9 +52,10 @@ export function Catalog({
     [pages, setPages] = useState(1),
     [saved, setSaved] = useState<Movie[]>([]),
     [saving, setSaving] = useState(false);
+  const [seriesItems, setSeriesItems] = useState<Series[]>([]);
   const serial = useRef(0),
     loading = useRef(false),
-    list = useRef<FlatList<Movie>>(null);
+    list = useRef<FlatList<Movie | (Series & { isSeries: true })>>(null);
   const { width } = useWindowDimensions(),
     insets = useSafeAreaInsets();
   const columns = width >= 700 ? 4 : 2;
@@ -63,16 +66,26 @@ export function Catalog({
       setBusy(true);
       setError(undefined);
       try {
-        const result =
+        const [result, shows] = await Promise.all([
           tab === "saved"
             ? { data: await api.favorites(), meta: { totalPages: 1 } }
-            : await api.movies(tab === "search" ? query : "", next);
+            : api.movies(tab === "search" ? query : "", next),
+          tab === "saved"
+            ? api
+                .seriesFavorites()
+                .then((data) => ({ data, meta: { totalPages: 1 } }))
+            : api.series(tab === "search" ? query : "", next),
+        ]);
+        if (id !== serial.current) return;
+        setSeriesItems((old) =>
+          next === 1 ? shows.data : [...old, ...shows.data],
+        );
         if (id !== serial.current) return;
         setMovies((old) =>
           next === 1 ? result.data : [...old, ...result.data],
         );
         setPage(next);
-        setPages(result.meta.totalPages);
+        setPages(Math.max(result.meta.totalPages, shows.meta.totalPages));
         if (next === 1 && tab === "home") {
           const [p, f] = await Promise.all([api.progress(), api.favorites()]);
           if (id === serial.current) {
@@ -102,6 +115,7 @@ export function Catalog({
   );
   useEffect(() => {
     setMovies([]);
+    setSeriesItems([]);
     setPages(1);
     list.current?.scrollToOffset({ offset: 0, animated: false });
     const timer = setTimeout(() => void load(), tab === "search" ? 250 : 0);
@@ -131,10 +145,13 @@ export function Catalog({
       <FlatList
         ref={list}
         key={columns}
-        data={movies}
+        data={[
+          ...seriesItems.map((item) => ({ ...item, isSeries: true as const })),
+          ...movies,
+        ]}
         numColumns={columns}
         columnWrapperStyle={{ gap: 14 }}
-        keyExtractor={(m) => m.id}
+        keyExtractor={(m) => ("isSeries" in m ? "series-" : "movie-") + m.id}
         contentContainerStyle={{
           padding: 24,
           paddingBottom: 112 + insets.bottom,
@@ -191,7 +208,7 @@ export function Catalog({
                 />
                 <TextInput
                   accessibilityLabel="Buscar por título"
-                  placeholder="Busca una película"
+                  placeholder="Busca películas o series"
                   placeholderTextColor={colors.muted}
                   value={query}
                   onChangeText={setQuery}
@@ -379,7 +396,7 @@ export function Catalog({
                     ? "Mi lista"
                     : query
                       ? "Resultados"
-                      : "Explorar películas"}
+                      : "Películas y series"}
               </Text>
               {session.user.role === "admin" && tab === "home" ? (
                 <Pressable
@@ -399,7 +416,7 @@ export function Catalog({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Ver ${item.title}`}
-            onPress={() => open(item)}
+            onPress={() => ("isSeries" in item ? openSeries(item) : open(item))}
             style={({ pressed }) => [
               {
                 flex: 1,
@@ -409,7 +426,10 @@ export function Catalog({
               },
             ]}
           >
-            <Poster movie={item} />
+            <Poster
+              movie={item}
+              kind={"isSeries" in item ? "series" : "movies"}
+            />
             <Text
               numberOfLines={2}
               style={[styles.cardTitle, { lineHeight: 21 }]}
@@ -417,8 +437,13 @@ export function Catalog({
               {item.title}
             </Text>
             <Text numberOfLines={1} style={styles.cardMeta}>
-              {[item.year, item.genres[0]].filter(Boolean).join(" · ") ||
-                "Película"}
+              {[
+                "isSeries" in item ? "Serie" : "Película",
+                item.year,
+                item.genres[0],
+              ]
+                .filter(Boolean)
+                .join(" · ")}
               {item.status !== "published" ? " · Borrador" : ""}
             </Text>
           </Pressable>
@@ -427,7 +452,7 @@ export function Catalog({
           busy ? (
             <View style={s.empty}>
               <ActivityIndicator color={colors.accent} />
-              <Text style={styles.copy}>Cargando películas…</Text>
+              <Text style={styles.copy}>Cargando catálogo…</Text>
             </View>
           ) : (
             <View style={s.empty}>
