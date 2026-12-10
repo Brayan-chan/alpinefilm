@@ -1,3 +1,5 @@
+import type { Series } from "./src/types/api";
+import { SeriesScreen } from "./src/components/SeriesScreen";
 import { resumePosition } from "./src/playback/progress";
 import { Catalog, type CatalogTab } from "./src/components/Catalog";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -14,7 +16,14 @@ import { styles } from "./src/theme/styles";
 import { Button, ErrorText, Field, Loading, Page } from "./src/components/ui";
 import { Player } from "./src/components/Player";
 import { Admin } from "./src/components/Admin";
-type Screen = "home" | "details" | "profile" | "admin" | "player";
+type Screen =
+  | "series"
+  | "seriesAdmin"
+  | "home"
+  | "details"
+  | "profile"
+  | "admin"
+  | "player";
 export default function App() {
   return (
     <SafeAreaProvider>
@@ -23,6 +32,7 @@ export default function App() {
   );
 }
 function AppContent() {
+  const [selectedSeries, setSelectedSeries] = useState<Series>();
   const [tab, setTab] = useState<CatalogTab>("home");
   const [session, setSession] = useState<Session | null>(null),
     [boot, setBoot] = useState(true),
@@ -57,6 +67,7 @@ function AppContent() {
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (screen === "home") return false;
+      if (screen === "series" || screen === "seriesAdmin") return false;
       if (screen === "player") {
         setScreen("details");
         setRevision((n) => n + 1);
@@ -88,6 +99,10 @@ function AppContent() {
         <Catalog
           key={revision}
           session={session}
+          openSeries={(series) => {
+            setSelectedSeries(series);
+            setScreen("series");
+          }}
           tab={tab}
           setTab={setTab}
           play={(m) => {
@@ -101,10 +116,14 @@ function AppContent() {
           profile={() => setScreen("profile")}
           admin={() => setScreen("admin")}
         />
+      ) : screen === "series" ? (
+        <SeriesScreen initialSeries={selectedSeries} back={back} />
+      ) : screen === "seriesAdmin" && session.user.role === "admin" ? (
+        <SeriesScreen admin back={() => setScreen("admin")} />
       ) : screen === "profile" ? (
         <Profile session={session} back={back} />
       ) : screen === "admin" && session.user.role === "admin" ? (
-        <Admin back={back} />
+        <Admin back={back} openSeries={() => setScreen("seriesAdmin")} />
       ) : screen === "player" && selected ? (
         <Player
           movie={selected}
