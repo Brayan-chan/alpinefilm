@@ -6,7 +6,7 @@ import { copyAsync } from "expo-file-system/legacy";
 // Android grants access to the selected content URI. Copy it natively into
 // this project's scoped cache; DocumentPicker's own cache can be outside
 // the FileSystem permission scope in Expo Go. Never delete the source.
-export async function pickFile(type: string) {
+export async function pickFile(type: string, onCopy?: () => void) {
   const result = await DocumentPicker.getDocumentAsync({
     type,
     multiple: false,
@@ -14,6 +14,7 @@ export async function pickFile(type: string) {
   });
   if (result.canceled || !result.assets[0]) return null;
   const asset = result.assets[0];
+  onCopy?.();
   const file =
     Platform.OS === "android"
       ? new File(
