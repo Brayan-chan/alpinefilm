@@ -10,7 +10,13 @@ import { colors } from "../theme/colors";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { styles } from "../theme/styles";
 import { Button, ErrorText, Field, Page } from "./ui";
-export function Admin({ back }: { back: () => void }) {
+export function Admin({
+  back,
+  openSeries,
+}: {
+  back: () => void;
+  openSeries: () => void;
+}) {
   const [section, setSection] = useState<
     "library" | "new" | "uploads" | "users"
   >("library");
@@ -47,7 +53,7 @@ export function Admin({ back }: { back: () => void }) {
       all = all.concat((await api.movies("", page)).data);
     if (alive.current) {
       setMovies(all);
-      setUploads(u);
+      setUploads(u.filter((item) => !!item.movieId));
       setFree(s.freeBytes);
       setUsers(people);
     }
@@ -109,7 +115,8 @@ export function Admin({ back }: { back: () => void }) {
   }
   async function uploadVideo(m: Movie, pending?: Upload) {
     setNotice("Preparando una copia del video en el teléfono…");
-    const selected = await pickFile("video/mp4");
+    // Providers sometimes label .mkv.mp4 as a generic file. The server probes its bytes.
+    const selected = await pickFile("*/*");
     if (!selected) {
       setNotice("");
       return;
@@ -125,7 +132,7 @@ export function Admin({ back }: { back: () => void }) {
       handle = file.open(FileMode.ReadOnly);
       upload = pending
         ? await api.upload(pending.uploadId)
-        : await api.createUpload(m.id, name, size);
+        : await api.createUpload(m.id, name, size, selected.mimeType);
       paused.current = false;
       setTransferring(true);
       let offset = upload.offset;
@@ -232,6 +239,12 @@ export function Admin({ back }: { back: () => void }) {
           ? "Consultando disco…"
           : `${(free / 1024 ** 3).toFixed(1)} GB libres`}
       </Text>
+      <Button
+        title="Administrar series"
+        secondary
+        disabled={busy}
+        onPress={openSeries}
+      />
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
