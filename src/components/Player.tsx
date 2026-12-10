@@ -3,19 +3,31 @@ import { AppState } from "react-native";
 import { VideoSurface } from "./VideoSurface";
 import { useVideoPlayer } from "expo-video";
 import { api, mediaUrl, messageOf } from "../api/client";
-import type { Movie } from "../types/api";
+import type { Movie, ContentKind } from "../types/api";
 import { resumePosition } from "../playback/progress";
 
-export function Player({ movie, back }: { movie: Movie; back: () => void }) {
+export function Player({
+  movie,
+  back,
+  kind = "movie",
+  onNext,
+}: {
+  movie: Pick<Movie, "id" | "title" | "durationSeconds">;
+  back: () => void;
+  kind?: ContentKind;
+  onNext?: () => void;
+}) {
   const player = useVideoPlayer(null, (p) => {
     p.timeUpdateEventInterval = 1;
   });
   const [error, setError] = useState<string>(),
     [busy, setBusy] = useState(true),
     [attempt, setAttempt] = useState(0);
-  const restart = useRef(false);
+  const restart = useRef<string | undefined>(undefined);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
+    const restartRequested = restart.current === movie.id;
+    restart.current = undefined;
     let active = true,
       position = 0,
       duration = movie.durationSeconds ?? 0,
@@ -38,6 +50,7 @@ export function Player({ movie, back }: { movie: Movie; back: () => void }) {
             snapshot.position,
             snapshot.duration,
             snapshot.completed,
+            kind,
           );
         })
         .catch((e) => {
@@ -111,10 +124,17 @@ export function Player({ movie, back }: { movie: Movie; back: () => void }) {
         player.pause();
         // Request progress and playback authorization together rather than adding
         // two network round trips before asking the native player to load.
+        await saveChain.current;
+        if (!active) return;
         const [source, progress] = await Promise.all([
-          api.playback(movie.id),
-          initial && !restart.current
-            ? api.progress().catch(() => {
+          api.playback(movie.id, kind),
+          initial && !restartRequested
+            ? (kind === "episode"
+                ? api
+                    .episodeProgress(movie.id)
+                    .then((p) => [{ ...p, movieId: movie.id }])
+                : api.progress()
+              ).catch(() => {
                 if (active)
                   setError(
                     "No se pudo recuperar el progreso. La película comenzará desde el inicio.",
@@ -127,7 +147,7 @@ export function Player({ movie, back }: { movie: Movie; back: () => void }) {
         if (initial) {
           const previous = progress.find((p) => p.movieId === movie.id);
           completed = previous?.completed ?? false;
-          position = restart.current
+          position = restartRequested
             ? 0
             : resumePosition(
                 previous?.positionSeconds ?? 0,
@@ -135,7 +155,6 @@ export function Player({ movie, back }: { movie: Movie; back: () => void }) {
                 completed,
               );
           completed = false;
-          restart.current = false;
         }
         pendingPosition = position;
         await player.replaceAsync({
@@ -178,17 +197,19 @@ export function Player({ movie, back }: { movie: Movie; back: () => void }) {
       status.remove();
       appState.remove();
     };
-  }, [movie.id, player, attempt]);
+  }, [movie.id, kind, player, attempt]);
   return (
     <VideoSurface
       player={player}
       title={movie.title}
       movieId={movie.id}
+      contentKind={kind}
+      next={onNext}
       busy={busy}
       error={error}
       back={back}
       restart={() => {
-        restart.current = true;
+        restart.current = movie.id;
         setAttempt((n) => n + 1);
       }}
       retry={() => setAttempt((n) => n + 1)}
