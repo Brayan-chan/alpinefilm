@@ -1,5 +1,12 @@
 import { clearSession, readSession, saveSession } from "../auth/session";
 import type {
+  ContentKind,
+  EpisodeWatch,
+  Series,
+  Season,
+  Episode,
+  SeriesKind,
+  EpisodeUpload,
   Movie,
   MovieInput,
   Page,
@@ -54,7 +61,10 @@ function validateSession(s: Session) {
     throw new Error("La API devolvió una sesión inválida.");
   return s;
 }
+const posterCache = new Map<string, Promise<{ uri: string }>>();
+
 async function persist(next: Session | null) {
+  if (next?.user.id !== session?.user.id) posterCache.clear();
   if (next) await saveSession(next);
   else await clearSession();
   session = next;
@@ -242,6 +252,101 @@ export const api = {
     generation++;
     await persist(null);
   },
+  series: async (search = "", page = 1, manage = false) =>
+    decode<Page<Series>>(
+      await response(
+        `/series?search=${encodeURIComponent(search)}&page=${page}&manage=${manage}`,
+      ),
+    ),
+  seriesWatch: (id: string) => request<EpisodeWatch[]>(`/series/${id}/watch`),
+  episodeProgress: (id: string) =>
+    request<{
+      positionSeconds: number;
+      durationSeconds: number;
+      completed: boolean;
+    }>(`/episodes/${id}/progress`),
+  seriesDetail: (id: string) => request<Series>(`/series/${id}`),
+  seasons: (id: string) => request<Season[]>(`/series/${id}/seasons`),
+  episodes: (id: string) => request<Episode[]>(`/seasons/${id}/episodes`),
+  seriesFavorites: () => request<Series[]>("/me/series-favorites"),
+  seriesFavorite: (id: string, add: boolean) =>
+    request(`/series/${id}/favorite`, json(add ? "POST" : "DELETE")),
+  saveSeriesContent: (
+    kind: SeriesKind,
+    input: object,
+    id?: string,
+    parent?: string,
+  ) =>
+    request<{ id: string }>(
+      id
+        ? `/admin/${kind}/${id}`
+        : kind === "series"
+          ? "/admin/series"
+          : kind === "seasons"
+            ? `/admin/series/${parent}/seasons`
+            : `/admin/seasons/${parent}/episodes`,
+      json(id ? "PATCH" : "POST", input),
+    ),
+  publishSeriesContent: (
+    kind: SeriesKind,
+    id: string,
+    publish: boolean,
+    includeParents = false,
+  ) =>
+    request(
+      `/admin/${kind}/${id}/${publish ? "publish" : "unpublish"}${includeParents ? "?includeParents=true" : ""}`,
+      json("POST"),
+    ),
+  deleteSeriesContent: (kind: SeriesKind, id: string) =>
+    request<void>(`/admin/${kind}/${id}`, json("DELETE")),
+  episodePoster: (
+    id: string,
+    form: { body: ArrayBuffer; headers: Record<string, string> },
+  ) =>
+    request<Episode>(
+      `/admin/episodes/${id}/poster`,
+      { method: "POST", ...form },
+      true,
+      60000,
+    ),
+  seriesPoster: (
+    id: string,
+    form: { body: ArrayBuffer; headers: Record<string, string> },
+  ) =>
+    request<Series>(
+      `/admin/series/${id}/poster`,
+      { method: "POST", ...form },
+      true,
+      60000,
+    ),
+  episodeUploads: async () =>
+    (await request<EpisodeUpload[]>("/admin/uploads")).filter(
+      (u) => !!u.episodeId,
+    ),
+  episodeUpload: (id: string) => request<EpisodeUpload>(`/admin/uploads/${id}`),
+  createEpisodeUpload: (
+    episodeId: string,
+    fileName: string,
+    fileSize: number,
+  ) =>
+    request<EpisodeUpload>(
+      "/admin/uploads",
+      json("POST", {
+        episodeId,
+        fileName,
+        fileSize,
+        mimeType: "application/octet-stream",
+      }),
+      true,
+      60000,
+    ),
+  prepareEpisode: (id: string) =>
+    request<EpisodeUpload>(
+      `/admin/uploads/${id}/complete?async=true`,
+      json("POST"),
+      true,
+      60000,
+    ),
   movies: async (search = "", page = 1) =>
     decode<Page<Movie>>(
       await response(
@@ -258,16 +363,17 @@ export const api = {
     positionSeconds: number,
     durationSeconds: number,
     completed = false,
+    kind: ContentKind = "movie",
   ) =>
     request<Progress>(
-      `/movies/${id}/progress`,
+      `/${kind === "episode" ? "episodes" : "movies"}/${id}/progress`,
       json("PUT", { positionSeconds, durationSeconds, completed }),
     ),
   resetProgress: (id: string) =>
     request<void>(`/movies/${id}/progress`, json("DELETE")),
-  playback: (id: string) =>
+  playback: (id: string, kind: ContentKind = "movie") =>
     request<{ streamUrl: string; expiresAt: string }>(
-      `/movies/${id}/playback-token`,
+      `/${kind === "episode" ? "episodes" : "movies"}/${id}/playback-token`,
       json("POST"),
     ),
   createMovie: (input: MovieInput) =>
@@ -283,10 +389,30 @@ export const api = {
     request<void>(`/admin/movies/${id}`, json("DELETE")),
   uploads: () => request<Upload[]>("/admin/uploads"),
   upload: (id: string) => request<Upload>(`/admin/uploads/${id}`),
-  createUpload: (movieId: string, fileName: string, fileSize: number) =>
+  createUpload: (
+    movieId: string,
+    fileName: string,
+    fileSize: number,
+    mimeType?: string,
+  ) =>
     request<Upload>(
       "/admin/uploads",
-      json("POST", { movieId, fileName, fileSize, mimeType: "video/mp4" }),
+      json("POST", {
+        movieId,
+        fileName,
+        fileSize,
+        // MIME is a hint, never proof of the actual container.
+        mimeType:
+          mimeType &&
+          [
+            "video/mp4",
+            "video/x-matroska",
+            "video/matroska",
+            "video/mp2t",
+          ].includes(mimeType)
+            ? mimeType
+            : "application/octet-stream",
+      }),
     ),
   async uploadChunk(
     id: string,
@@ -324,19 +450,39 @@ export const api = {
       true,
       60000,
     ),
-  async posterSource(id: string) {
-    // Images use the same authenticated request and refresh handling as JSON.
-    // The native Image loader receives local bytes, never a stale bearer token.
-    const result = await response(`/movies/${id}/poster`);
-    if (!result.ok) await decode(result);
-    const type = (result.headers.get("Content-Type") ?? "").split(";")[0];
-    if (!["image/jpeg", "image/png", "image/webp"].includes(type))
-      throw new Error("El servidor no devolvió una portada JPEG, PNG o WebP.");
-    const bytes = new Uint8Array(await result.arrayBuffer());
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 8192)
-      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    return { uri: `data:${type};base64,${btoa(binary)}` };
+  async posterSource(
+    id: string,
+    kind: "movies" | "series" | "episodes" = "movies",
+    revision?: string,
+  ) {
+    const key = `${session?.user.id}:${kind}:${id}:${revision ?? ""}`;
+    const cached = posterCache.get(key);
+    if (cached) return cached;
+    const pending = (async () => {
+      // Images use the same authenticated request and refresh handling as JSON.
+      // The native Image loader receives local bytes, never a stale bearer token.
+      const result = await response(`/${kind}/${id}/poster`);
+      if (!result.ok) await decode(result);
+      const type = (result.headers.get("Content-Type") ?? "").split(";")[0];
+      if (!["image/jpeg", "image/png", "image/webp"].includes(type))
+        throw new Error(
+          "El servidor no devolvió una portada JPEG, PNG o WebP.",
+        );
+      const bytes = new Uint8Array(await result.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 8192)
+        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      return { uri: `data:${type};base64,${btoa(binary)}` };
+    })();
+    posterCache.set(key, pending);
+    if (posterCache.size > 20)
+      posterCache.delete(posterCache.keys().next().value!);
+    try {
+      return await pending;
+    } catch (error) {
+      if (posterCache.get(key) === pending) posterCache.delete(key);
+      throw error;
+    }
   },
   subtitles: (id: string) =>
     request<{ id: string; label: string; language: string; url: string }[]>(

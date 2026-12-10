@@ -1,3 +1,4 @@
+import type { ContentKind } from "../types/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -26,6 +27,8 @@ export function VideoSurface({
   player,
   title,
   movieId,
+  contentKind = "movie",
+  next,
   busy,
   error,
   back,
@@ -35,6 +38,8 @@ export function VideoSurface({
   player: VideoPlayer;
   title: string;
   movieId: string;
+  contentKind?: ContentKind;
+  next?: () => void;
   busy: boolean;
   error?: string;
   back: () => void;
@@ -122,6 +127,17 @@ export function VideoSurface({
       play.remove();
     };
   }, [player]);
+  useEffect(() => {
+    isScrubbing.current = false;
+    start.current = 0;
+    setScrubbing(false);
+    setPosition(0);
+    setDuration(0);
+    setPlaying(false);
+    setCasting(false);
+    setRemote(false);
+    setVisible(true);
+  }, [movieId, contentKind]);
   useEffect(() => {
     if (error || busy) setVisible(true);
   }, [error, busy]);
@@ -220,7 +236,7 @@ export function VideoSurface({
           <View style={s.top} pointerEvents="box-none">
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Volver a la película"
+              accessibilityLabel="Volver al detalle"
               onPress={back}
               style={s.icon}
             >
@@ -253,6 +269,18 @@ export function VideoSurface({
               <Text style={s.label}>Desde el inicio</Text>
             </Pressable>
           </View>
+          {next && !remote ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Siguiente capítulo"
+              disabled={busy}
+              style={[s.restart, { alignSelf: "flex-end" }]}
+              onPress={() => action(next)}
+            >
+              <Text style={s.label}>Siguiente capítulo</Text>
+              <Ionicons name="play-skip-forward" size={20} color="#fff" />
+            </Pressable>
+          ) : null}
           <View style={s.middle} pointerEvents="box-none">
             {remote ? (
               <Pressable
@@ -353,8 +381,10 @@ export function VideoSurface({
       ) : null}
       {
         <CastPicker
+          key={`${contentKind}:${movieId}`}
           visible={casting}
           movieId={movieId}
+          contentKind={contentKind}
           title={title}
           onCastingChange={setRemote}
           close={() => {

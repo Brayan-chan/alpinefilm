@@ -14,8 +14,10 @@ import { styles } from "../theme/styles";
 export function Poster({
   movie,
   style,
+  kind = "movies",
 }: {
-  movie: Movie;
+  movie: Pick<Movie, "id" | "title" | "posterUrl">;
+  kind?: "movies" | "series" | "episodes";
   style?: StyleProp<ImageStyle>;
 }) {
   const [source, setSource] = useState<{ uri: string }>();
@@ -34,7 +36,7 @@ export function Poster({
     }
     setBusy(true);
     void api
-      .posterSource(movie.id)
+      .posterSource(movie.id, kind, movie.posterUrl)
       .then((value) => {
         if (active) setSource(value);
       })
@@ -54,7 +56,7 @@ export function Poster({
     return () => {
       active = false;
     };
-  }, [movie, attempt]);
+  }, [movie.id, movie.posterUrl, attempt, kind]);
   return source && !failed ? (
     <Image
       source={source}
